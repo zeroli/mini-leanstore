@@ -29,3 +29,4 @@ ctest --test-dir build --output-on-failure
 | 6 | [BTree：OLC 查找、插入与分裂](docs/06-btree-olc.md) |
 | 7 | [删除与范围扫描](docs/07-remove-scan.md) |
 | 8 | [WAL 与崩溃恢复](docs/08-wal-recovery.md) |
+| 9 | [并发压力测试、基准与总结](docs/09-stress-bench-summary.md) |

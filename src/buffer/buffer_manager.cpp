@@ -66,6 +66,10 @@ BufferFrame& BufferManager::resolveSwip(Guard& parent, Swip& swip) {
   PID pid = s.pid();
   {
     std::lock_guard<std::mutex> lk(mutex_);
+    // 必须在持有 mutex_ 后重新校验父节点：否则另一个线程可能已经把该页载入并混写（不再在冷却表中），
+    // 我们会从磁盘再读一份过期副本放进冷却表——同一 PID 出现两个帧，之后的更新就会丢失。
+    // 混写需要父节点排他锁，因此校验通过就说明该页确实不在内存或仍在冷却表中。
+    parent.recheck();
     if (coolingTable_.count(pid)) {
       stats_.rescued++;  // 冷却阶段命中：页面还在内存，无需 IO —— 这就是“第二次机会”
     } else {
