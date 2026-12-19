@@ -22,3 +22,4 @@ ctest --test-dir build --output-on-failure
 |---|---|
 | 0 | [计划](docs/00-plan.md) |
 | 1 | [Page 与 PageFile](docs/01-page-file.md) |
+| 2 | [HybridLatch 与 Guard](docs/02-hybrid-latch.md) |
