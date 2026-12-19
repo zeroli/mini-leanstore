@@ -108,14 +108,14 @@ void BTree::insert(std::string_view key, std::string_view value) {
       u16 pos = n->lowerBound(key, &found);
       if (found && n->slots()[pos].payloadLen == vl) {
         std::memcpy(n->payload(pos), value.data(), vl);  // 等长覆盖：原地修改
-        onModified(bf);
+        logChanges({bf}, false);
         return;
       }
       u32 freed = found ? BTreeNode::spaceNeeded(kl, n->slots()[pos].payloadLen) : 0;
       if (BTreeNode::spaceNeeded(kl, vl) <= n->freeSpaceAfterCompaction() + freed) {
         if (found) n->removeSlot(pos);
         n->insert(key, value.data(), vl);
-        onModified(bf);
+        logChanges({bf}, false);
         return;
       }
       g.unlock();
@@ -140,7 +140,7 @@ bool BTree::remove(std::string_view key) {
       if (!found) return false;
       g.toExclusive();  // 版本未变 ⇒ pos 仍然有效
       n->removeSlot(pos);
-      onModified(bf);
+      logChanges({bf}, false);
       return true;
     } catch (OLCRestart&) {
       std::this_thread::yield();
@@ -227,19 +227,44 @@ void BTree::trySplit(BufferFrame* target, std::string_view key) {
     r->insertChild(sepKey, Swip(left.bf));
     r->upper = Swip(target);
     root_ = Swip(newRoot.bf);
-    onModified(newRoot.bf);
+    logChanges({target, left.bf, newRoot.bf}, true);
   } else {
     node(parentBf)->insertChild(sepKey, Swip(left.bf));
-    onModified(parentBf);
+    logChanges({target, left.bf, parentBf}, false);
   }
-  onModified(target);
-  onModified(left.bf);
   left.commit();
   newRoot.commit();
-  if (!parentBf) onRootChanged();
 }
 
-void BTree::onModified(BufferFrame* bf) { bf->markDirty(bf->page.gsn + 1); }
+void BTree::appendRootImage(std::vector<WalRecord>& batch) {
+  Guard mg = Guard::exclusive(metaLatch_);
+  BufferFrame* r = root_.bf();
+  Guard g = Guard::exclusive(r->header.latch);
+  r->markDirty(wal_ ? wal_->nextGsn() : r->page.gsn + 1);
+  batch.push_back(WalRecord{r->header.pid, r->page});
+  iterateChildSwips(batch.back().image, [](Swip& s) {
+    if (s.isHot()) s.setCold(s.bf()->header.pid);
+  });
+}
+
+void BTree::logChanges(std::initializer_list<BufferFrame*> frames, bool rootChanged) {
+  if (!wal_) {
+    for (BufferFrame* bf : frames) bf->markDirty(bf->page.gsn + 1);
+    return;
+  }
+  std::vector<WalRecord> batch;
+  batch.reserve(frames.size() + 1);
+  for (BufferFrame* bf : frames) {
+    bf->markDirty(wal_->nextGsn());
+    batch.push_back(WalRecord{bf->header.pid, bf->page});
+    // 日志里同样不能出现内存指针：热子节点的 PID 是稳定的（要冷却它必须先锁住本页，而本页正被我们锁着）。
+    iterateChildSwips(batch.back().image, [](Swip& s) {
+      if (s.isHot()) s.setCold(s.bf()->header.pid);
+    });
+  }
+  if (rootChanged && rootHook_) rootHook_(dtId_, root_.bf()->header.pid, batch);
+  wal_->commit(batch);
+}
 
 void BTree::iterateChildSwips(Page& page, const std::function<void(Swip&)>& fn) {
   BTreeNode* n = BTreeNode::fromPage(page);

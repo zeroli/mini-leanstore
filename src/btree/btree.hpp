@@ -10,11 +10,14 @@
 //
 // 作为 BufferManagedDT，B+ 树向缓冲管理器提供 iterateChildSwips 与 findParent（按 upperFence 查找）。
 #include <functional>
+#include <initializer_list>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "btree/btree_node.hpp"
 #include "buffer/buffer_manager.hpp"
+#include "wal/wal_manager.hpp"
 
 namespace leanstore {
 
@@ -38,6 +41,16 @@ class BTree : public BufferManagedDT {
   PID rootPid();
   u32 height();
   u32 dtId() const { return dtId_; }
+
+  // 根变化时的回调：把更新后的元数据页追加到同一个 WAL 批次中。
+  using RootHook = std::function<void(u32 dtId, PID newRoot, std::vector<WalRecord>& batch)>;
+  // 启用 WAL。未调用时（单元测试）B+ 树只在内存中标脏，不写日志。
+  void enableWal(WalManager* wal, RootHook hook) {
+    wal_ = wal;
+    rootHook_ = std::move(hook);
+  }
+  // 把（新建树的）根页后像追加到 batch，用于记录树的创建。
+  void appendRootImage(std::vector<WalRecord>& batch);
 
   void iterateChildSwips(Page& page, const std::function<void(Swip&)>& fn) override;
   ParentSwipHandler findParent(BufferFrame& bf) override;
@@ -70,15 +83,16 @@ class BTree : public BufferManagedDT {
   // 分裂 target（若它仍在 key 的路径上）。可能递归分裂父节点。
   void trySplit(BufferFrame* target, std::string_view key);
 
-  // 修改页面后调用：推进 GSN、标记脏。
-  virtual void onModified(BufferFrame* bf);
-  // 根节点变化时调用（步骤 8 中用于更新元数据页）。
-  virtual void onRootChanged() {}
+  // 修改页面后、释放排他锁前调用：推进 GSN、标记脏，并把这些页面的后像作为一个原子批次写入 WAL。
+  // rootChanged 时通过 rootHook_ 把元数据页也放进同一批次。
+  void logChanges(std::initializer_list<BufferFrame*> frames, bool rootChanged);
 
   BufferManager& bm_;
   u32 dtId_;
   HybridLatch metaLatch_;
   Swip root_;
+  WalManager* wal_ = nullptr;
+  RootHook rootHook_;
 };
 
 }  // namespace leanstore

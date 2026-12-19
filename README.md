@@ -28,3 +28,4 @@ ctest --test-dir build --output-on-failure
 | 5 | [BTreeNode：槽式页面与栅栏键](docs/05-btree-node.md) |
 | 6 | [BTree：OLC 查找、插入与分裂](docs/06-btree-olc.md) |
 | 7 | [删除与范围扫描](docs/07-remove-scan.md) |
+| 8 | [WAL 与崩溃恢复](docs/08-wal-recovery.md) |
