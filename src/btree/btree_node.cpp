@@ -1,4 +1,4 @@
-﻿#include "btree/btree_node.hpp"
+#include "btree/btree_node.hpp"
 
 #include <algorithm>
 #include <stdexcept>
@@ -22,7 +22,7 @@ void BTreeNode::init(bool leaf, Fence lower, Fence upperFence) {
   }
 }
 
-// åœ¨å †é¡¶åˆ†é… align8(alen+blen) å­—èŠ‚ï¼Œä¾æ¬¡å†™å…¥ aã€bï¼Œè¿”å›žåç§»ã€‚
+// 在堆顶分配 align8(alen+blen) 字节，依次写入 a、b，返回偏移。
 u16 BTreeNode::storeBytes(const void* a, u32 alen, const void* b, u32 blen) {
   u32 sz = align8(alen + blen);
   dataOffset = static_cast<u16>(dataOffset - sz);
@@ -57,7 +57,7 @@ u16 BTreeNode::upperBound(std::string_view k) const {
 }
 
 void BTreeNode::insert(std::string_view k, const void* pl, u32 plLen) {
-  if (!hasSpaceFor(static_cast<u32>(k.size()), plLen)) throw std::logic_error("èŠ‚ç‚¹ç©ºé—´ä¸è¶³");
+  if (!hasSpaceFor(static_cast<u32>(k.size()), plLen)) throw std::logic_error("节点空间不足");
   if (freeSpace() < spaceNeeded(static_cast<u32>(k.size()), plLen)) compact();
   u16 pos = lowerBound(k);
   std::memmove(slots() + pos + 1, slots() + pos, sizeof(Slot) * (count - pos));
@@ -80,7 +80,7 @@ void BTreeNode::copyEntryFrom(const BTreeNode& src, u16 i) {
   count++;
 }
 
-// åŽ‹ç¼©ï¼šåˆ é™¤ç•™ä¸‹çš„ç©ºæ´žåªæœ‰åœ¨é‡å»ºå †æ—¶æ‰èƒ½å›žæ”¶ã€‚
+// 压缩：删除留下的空洞只有在重建堆时才能回收。
 void BTreeNode::compact() {
   alignas(8) u8 buf[NODE_SIZE];
   BTreeNode& tmp = *reinterpret_cast<BTreeNode*>(buf);
@@ -91,14 +91,15 @@ void BTreeNode::compact() {
 }
 
 u16 BTreeNode::findSeparatorSlot() const {
-  if (count < 2) throw std::logic_error("æ¡ç›®å¤ªå°‘ï¼Œæ— æ³•åˆ†è£‚");
+  // 乐观读时 count 可能是撕裂值；返回任意值即可，调用者随后会 recheck 并重启。
+  if (count < 2) return 0;
   u32 total = 0;
   for (u16 i = 0; i < count; i++) total += entrySize(slots()[i].keyLen, slots()[i].payloadLen) + sizeof(Slot);
   u32 acc = 0;
   for (u16 i = 0; i < count; i++) {
     acc += entrySize(slots()[i].keyLen, slots()[i].payloadLen) + sizeof(Slot);
     if (acc >= total / 2) {
-      // å¶å­ï¼šsep å¿…é¡» < count-1ï¼Œä¿è¯å³åŠéžç©ºï¼›å†…éƒ¨ï¼šsep çš„å­èŠ‚ç‚¹è¿›å…¥ left.upperï¼Œå³åŠåŒæ ·ä¸èƒ½ä¸ºç©ºã€‚
+      // 叶子：sep 必须 < count-1，保证右半非空；内部：sep 的子节点进入 left.upper，右半同样不能为空。
       return static_cast<u16>(std::min<u32>(i, count - 2));
     }
   }

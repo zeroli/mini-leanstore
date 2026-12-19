@@ -26,3 +26,4 @@ ctest --test-dir build --output-on-failure
 | 3 | [Swip 与 BufferFrame](docs/03-swip-buffer-frame.md) |
 | 4 | [BufferManager：混写、冷却与换出](docs/04-buffer-manager.md) |
 | 5 | [BTreeNode：槽式页面与栅栏键](docs/05-btree-node.md) |
+| 6 | [BTree：OLC 查找、插入与分裂](docs/06-btree-olc.md) |

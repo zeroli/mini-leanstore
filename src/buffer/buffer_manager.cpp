@@ -5,7 +5,12 @@
 namespace leanstore {
 
 BufferManager::BufferManager(PageFile& file, u64 numFrames, PID firstFreePid)
-    : file_(file), numFrames_(numFrames), frames_(new BufferFrame[numFrames]), nextPid_(firstFreePid) {
+    : file_(file),
+      numFrames_(numFrames),
+      // 多分配 GUARD_FRAMES 个永不使用的帧：乐观读可能读到撕裂的偏移/长度（最大 64KB），
+      // 读取会越过最后一个帧，填充区保证这些“注定被 recheck 丢弃”的读取仍落在合法内存里。
+      frames_(new BufferFrame[numFrames + GUARD_FRAMES]),
+      nextPid_(firstFreePid) {
   if (numFrames < 4) throw std::invalid_argument("缓冲池至少需要 4 个帧");
   free_.reserve(numFrames);
   for (u64 i = numFrames; i-- > 0;) free_.push_back(&frames_[i]);
@@ -37,6 +42,15 @@ BufferFrame& BufferManager::allocatePage(u32 dtId) {
   bf.header.dirty = true;
   bf.header.state = FrameState::HOT;
   return bf;
+}
+
+void BufferManager::reclaimPage(BufferFrame& bf) {
+  std::lock_guard<std::mutex> lk(mutex_);
+  bf.header.state = FrameState::FREE;
+  bf.header.pid = INVALID_PID;
+  bf.header.dirty = false;
+  bf.header.latch.unlockExclusive();
+  free_.push_back(&bf);
 }
 
 BufferFrame& BufferManager::resolveSwip(Guard& parent, Swip& swip) {

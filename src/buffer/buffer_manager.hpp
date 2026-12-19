@@ -57,6 +57,9 @@ class BufferManager {
 
   // 分配一个新页：返回的帧已被排他锁住、状态 HOT、标记为脏。调用者负责解锁。
   BufferFrame& allocatePage(u32 dtId);
+  // 归还一个刚由 allocatePage 分配、尚未链接进数据结构的帧（调用者仍持有其排他锁）。
+  // 其 PID 不再复用（磁盘上留下一个空洞，学习项目可以接受）。
+  void reclaimPage(BufferFrame& bf);
 
   // 解析 parent 守护的页面中的 swip。parent 必须处于乐观或排他状态；
   // 若需要混写，会临时把 parent 升级为排他锁（结束后恢复为乐观），失败抛 OLCRestart。
@@ -78,6 +81,7 @@ class BufferManager {
   BufferStats stats();
 
  private:
+  static constexpr u64 GUARD_FRAMES = 17;
   BufferFrame& allocFrame_locked();
   void evict_locked();
   bool tryCool_locked(BufferFrame* bf);

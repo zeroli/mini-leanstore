@@ -26,9 +26,11 @@ struct Failure {
   std::string msg;
 };
 
-inline int runAll() {
+inline int runAll(const char* filter = nullptr) {
+  std::setvbuf(stdout, nullptr, _IONBF, 0);
   int failed = 0;
   for (auto& t : registry()) {
+    if (filter && std::string(t.name).find(filter) == std::string::npos) continue;
     try {
       t.fn();
       std::printf("[  OK  ] %s\n", t.name);
@@ -61,4 +63,4 @@ inline int runAll() {
 #define CHECK_EQ(a, b) CHECK((a) == (b))
 
 #define TEST_MAIN \
-  int main() { return mt::runAll(); }
+  int main(int argc, char** argv) { return mt::runAll(argc > 1 ? argv[1] : nullptr); }
