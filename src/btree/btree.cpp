@@ -2,6 +2,7 @@
 
 #include <stdexcept>
 #include <thread>
+#include <vector>
 
 namespace leanstore {
 
@@ -122,6 +123,65 @@ void BTree::insert(std::string_view key, std::string_view value) {
     } catch (OLCRestart&) {
       std::this_thread::yield();
     }
+  }
+}
+
+bool BTree::remove(std::string_view key) {
+  for (;;) {
+    try {
+      Guard pg, g;
+      BufferFrame *bf, *parentBf;
+      descend(key, false, pg, g, bf, parentBf);
+      pg = Guard();
+      BTreeNode* n = node(bf);
+      bool found = false;
+      u16 pos = n->lowerBound(key, &found);
+      g.recheck();
+      if (!found) return false;
+      g.toExclusive();  // 版本未变 ⇒ pos 仍然有效
+      n->removeSlot(pos);
+      onModified(bf);
+      return true;
+    } catch (OLCRestart&) {
+      std::this_thread::yield();
+    }
+  }
+}
+
+void BTree::scanAsc(std::string_view start,
+                    const std::function<bool(std::string_view, std::string_view)>& fn) {
+  std::string cur(start);
+  bool strict = false;  // 第一次找 >= start；之后找 > 上一个叶子的 upperFence
+  std::vector<std::pair<std::string, std::string>> batch;
+  for (;;) {
+    std::string nextKey;
+    bool hasNext = false;
+    for (;;) {
+      try {
+        batch.clear();
+        Guard pg, g;
+        BufferFrame *bf, *parentBf;
+        descend(cur, strict, pg, g, bf, parentBf);
+        pg = Guard();
+        BTreeNode* n = node(bf);
+        u16 pos = strict ? n->upperBound(cur) : n->lowerBound(cur);
+        u16 cnt = n->count;
+        g.recheck();
+        for (u16 i = pos; i < cnt; i++) batch.emplace_back(n->key(i), n->value(i));
+        Fence uf = n->upperFence();
+        hasNext = !uf.inf;
+        nextKey.assign(uf.key);
+        g.recheck();
+        break;
+      } catch (OLCRestart&) {
+        std::this_thread::yield();
+      }
+    }
+    for (auto& kv : batch)
+      if (!fn(kv.first, kv.second)) return;
+    if (!hasNext) return;
+    cur = std::move(nextKey);
+    strict = true;
   }
 }
 

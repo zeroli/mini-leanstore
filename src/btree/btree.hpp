@@ -28,6 +28,12 @@ class BTree : public BufferManagedDT {
   bool lookup(std::string_view key, std::string& valueOut);
   // 插入或覆盖（upsert）。
   void insert(std::string_view key, std::string_view value);
+  // 删除键，返回是否存在。不做节点合并（见文档）。
+  bool remove(std::string_view key);
+  // 从 start 开始（含）按升序扫描，回调返回 false 时停止。
+  // 每个叶子在乐观锁下整体拷贝出来，校验通过后才调用回调，因此回调里可以做任意操作（包括写本树）。
+  void scanAsc(std::string_view start,
+               const std::function<bool(std::string_view key, std::string_view value)>& fn);
 
   PID rootPid();
   u32 height();
